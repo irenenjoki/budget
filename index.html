@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FinanceTracker | Your Personal Finance Dashboard</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- PapaParse for CSV parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <!-- Alpine.js for lightweight reactivity -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.13.3/dist/cdn.min.js"></script>
+  
+  <style id="app-style">
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f8fafc;
+    }
+    
+    .chart-container {
+      position: relative;
+      height: 280px;
+      width: 100%;
+      transition: all 0.3s ease;
+    }
+    
+    .budget-progress {
+      height: 8px;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    
+    .budget-progress-bar {
+      height: 100%;
+      transition: width 0.5s ease-in-out;
+    }
+    
+    .alert-banner {
+      animation: slide-in 0.5s ease-out forwards;
+    }
+    
+    @keyframes slide-in {
+      from { transform: translateY(-100%); }
+      to { transform: translateY(0); }
+    }
+    
+    .csv-drop-area {
+      border: 2px dashed #cbd5e1;
+      border-radius: 8px;
+      transition: all 0.3s ease;
+    }
+    
+    .csv-drop-area.active {
+      border-color: #3b82f6;
+      background-color: rgba(59, 130, 246, 0.05);
+    }
+    
+    .nav-link {
+      position: relative;
+      transition: all 0.2s ease;
+    }
+    
+    .nav-link::after {
+      content: '';
+      position: absolute;
+      bottom: -2px;
+      left: 0;
+      width: 0;
+      height: 2px;
+      background-color: #3b82f6;
+      transition: width 0.2s ease;
+    }
+    
+    .nav-link.active {
+      color: #3b82f6;
+    }
+    
+    .nav-link.active::after {
+      width: 100%;
+    }
+    
+    .loading-spinner {
+      border: 4px solid #e5e7eb; /* Tailwind gray-200 */
+      border-top: 4px solid #3b82f6; /* Tailwind blue-500 */
+      border-radius: 50%;
+      width: 2rem;
+      height: 2rem;
+      animation: spin 1s linear infinite;
+    }
+    
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+
+    .border-red-500 {
+      border-color: #ef4444 !important; /* Tailwind red-500 */
+    }
+  </style>
+</head>
+<body x-data="app()" class="h-screen flex flex-col">
+  <!-- Header -->
+  <header class="bg-white shadow-sm">
+    <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+      <div class="flex items-center space-x-3">
+        <i class="fas fa-chart-pie text-blue-600 text-2xl"></i>
+        <h1 class="text-xl font-bold text-gray-800">FinanceTracker</h1>
+      </div>
+      <div class="flex space-x-4">
+        <button @click="showSettings = !showSettings" class="text-gray-500 hover:text-gray-800">
+          <i class="fas fa-cog"></i>
+        </button>
+        <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-md text-sm">
+          <i class="fas fa-plus mr-1"></i> Add Transaction
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Alert Banner -->
+  <div x-show="budgetAlert" x-transition class="alert-banner w-full bg-red-500 text-white py-2 text-center">
+    <i class="fas fa-exclamation-triangle mr-2"></i>
+    <span>You've exceeded your <span x-text="budgetAlertCategory"></span> budget for this <span x-text="currentView"></span>!</span>
+    <button @click="budgetAlert = false" class="ml-4 text-white hover:text-red-100">
+      <i class="fas fa-times"></i>
+    </button>
+  </div>
+
+  <!-- Summary Banner -->
+  <div class="bg-white border-b py-4">
+    <div class="container mx-auto px-4">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div class="bg-gray-50 p-4 rounded-lg shadow-sm">
+          <div class="text-gray-500 mb-1 text-sm">Total Expenses</div>
+          <div class="text-2xl font-bold text-gray-800">$<span x-text="formatNumber(totalExpenses)">0.00</span></div>
+          <div class="text-sm text-gray-500 mt-1">
+            <span :class="expenseChange > 0 ? 'text-red-500' : 'text-green-500'">
+              <i :class="expenseChange > 0 ? 'fas fa-arrow-up' : 'fas fa-arrow-down'"></i>
+              <span x-text="Math.abs(expenseChange) + '%'">0%</span>
+            </span>
+            <span class="ml-1">vs previous <span x-text="currentView">period</span></span>
+          </div>
+        </div>
+        
+        <div class="bg-gray-50 p-4 rounded-lg shadow-sm">
+          <div class="text-gray-500 mb-1 text-sm">Total Budget</div>
+          <div class="text-2xl font-bold text-gray-800">$<span x-text="formatNumber(totalBudget)">0.00</span></div>
+          <div class="flex items-center mt-2">
+            <div class="w-full bg-gray-200 budget-progress mr-2">
+              <div class="budget-progress-bar bg-blue-500" :style="`width: ${Math.min(100, (totalExpenses/totalBudget) * 100)}%`"></div>
+            </div>
+            <span class="text-sm text-gray-600" x-text="`${Math.round((totalExpenses/totalBudget) * 100)}%`">0%</span>
+          </div>
+        </div>
+        
+        <div class="bg-gray-50 p-4 rounded-lg shadow-sm">
+          <div class="text-gray-500 mb-1 text-sm">Budget Status</div>
+          <div class="text-2xl font-bold" :class="budgetStatus.color" x-text="budgetStatus.text">On track</div>
+          <div class="flex items-center mt-2">
+            <template x-if="overBudgetCategories.length > 0">
+              <div class="text-sm text-red-500">
+                <i class="fas fa-exclamation-circle mr-1"></i>
+                <span x-text="`${overBudgetCategories.length} categories over budget`">0 categories over budget</span>
+              </div>
+            </template>
+            <template x-if="overBudgetCategories.length === 0">
+              <div class="text-sm text-green-500">
+                <i class="fas fa-check-circle mr-1"></i>
+                <span>All categories within budget</span>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Content -->
+  <div class="flex flex-1 overflow-hidden">
+    <!-- Sidebar Navigation -->
+    <aside class="w-64 bg-white shadow-sm border-r flex flex-col">
+      <div class="p-4 border-b">
+        <h2 class="text-lg font-semibold text-gray-700">Timeframe</h2>
+        <div class="mt-3 space-y-2">
+          <button @click="changeView('weekly')" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentView === 'weekly' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-calendar-week mr-2"></i> Weekly View
+          </button>
+          <button @click="changeView('monthly')" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentView === 'monthly' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-calendar-alt mr-2"></i> Monthly View
+          </button>
+          <button @click="changeView('yearly')" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentView === 'yearly' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-calendar mr-2"></i> Yearly View
+          </button>
+        </div>
+      </div>
+      
+      <div class="p-4 border-b">
+        <h2 class="text-lg font-semibold text-gray-700">Pages</h2>
+        <div class="mt-3 space-y-2">
+          <button @click="currentPage = 'dashboard'" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentPage === 'dashboard' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-tachometer-alt mr-2"></i> Dashboard
+          </button>
+          <button @click="currentPage = 'transactions'" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentPage === 'transactions' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-receipt mr-2"></i> Transactions
+          </button>
+          <button @click="currentPage = 'budgets'" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentPage === 'budgets' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-money-bill-wave mr-2"></i> Budgets
+          </button>
+          <button @click="currentPage = 'import'" class="block w-full text-left px-3 py-2 rounded-md transition" :class="currentPage === 'import' ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50'">
+            <i class="fas fa-file-import mr-2"></i> Import CSV
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-auto p-4 text-center border-t">
+        <div class="text-xs text-gray-500">Data stored locally</div>
+        <div class="text-xs text-gray-400">v1.0.0</div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 overflow-y-auto p-6 bg-gray-50">
+      <!-- Dashboard Page -->
+      <div x-show="currentPage === 'dashboard'" class="space-y-6">
+        <div class="flex items-center justify-between">
+          <h1 class="text-2xl font-bold text-gray-800">
+            <span x-text="viewTitles[currentView]">Dashboard</span> Overview
+          </h1>
+          <div class="flex space-x-2">
+            <button class="text-gray-500 hover:text-gray-700 p-1.5 rounded-md hover:bg-gray-100">
+              <i class="fas fa-arrow-left"></i>
+            </button>
+            <span class="text-gray-700 p-1.5" x-text="dateRangeText">Current Period</span>
+            <button class="text-gray-500 hover:text-gray-700 p-1.5 rounded-md hover:bg-gray-100">
+              <i class="fas fa-arrow-right"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Expense Trends Chart -->
+          <div class="bg-white p-4 rounded-lg shadow-sm">
+            <div class="flex justify-between items-center mb-4">
+              <h3 class="font-semibold text-gray-700">Expense Trends</h3>
+              <div class="text-sm text-gray-500">Last 6 periods</div>
+            </div>
+            <div class="chart-container">
+              <div x-show="isLoading.expenseChart" class="flex justify-center items-center h-full">
+                <div class="loading-spinner"></div>
+              </div>
+              <canvas x-show="!isLoading.expenseChart" id="expenseTrendChart"></canvas>
+            </div>
+          </div>
+          
+          <!-- Category Distribution Pie Chart -->
+          <div class="bg-white p-4 rounded-lg shadow-sm">
+            <div class="flex justify-between items-center mb-4">
+              <h3 class="font-semibold text-gray-700">Spending by Category</h3>
+              <div class="text-sm text-gray-500">Top categories</div>
+            </div>
+            <div class="chart-container">
+              <div x-show="isLoading.categoryChart" class="flex justify-center items-center h-full">
+                <div class="loading-spinner"></div>
+              </div>
+              <canvas x-show="!isLoading.categoryChart" id="categoryPieChart"></canvas>
+            </div>
+          </div>
+          
+          <!-- Budget vs Actual Chart -->
+          <div class="bg-white p-4 rounded-lg shadow-sm">
+            <div class="flex justify-between items-center mb-4">
+              <h3 class="font-semibold text-gray-700">Budget vs Actual</h3>
+              <div class="text-sm text-gray-500">By category</div>
+            </div>
+            <div class="chart-container">
+              <div x-show="isLoading.budgetChart" class="flex justify-center items-center h-full">
+                <div class="loading-spinner"></div>
+              </div>
+              <canvas x-show="!isLoading.budgetChart" id="budgetComparisonChart"></canvas>
+            </div>
+          </div>
+          
+          <!-- Category Comparison Bar Chart -->
+          <div class="bg-white p-4 rounded-lg shadow-sm">
+            <div class="flex justify-between items-center mb-4">
+              <h3 class="font-semibold text-gray-700">Category Comparison</h3>
+              <div class="text-sm text-gray-500">vs previous period</div>
+            </div>
+            <div class="chart-container">
+              <div x-show="isLoading.comparisonChart" class="flex justify-center items-center h-full">
+                <div class="loading-spinner"></div>
+              </div>
+              <canvas x-show="!isLoading.comparisonChart" id="categoryComparisonChart"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Transactions Page -->
+      <div x-show="currentPage === 'transactions'" class="space-y-6">
+        <div class="flex items-center justify-between">
+          <h1 class="text-2xl font-bold text-gray-800">Transactions</h1>
+          <div class="flex space-x-2">
+            <div class="relative">
+              <input type="text" placeholder="Search transactions..." class="pl-9 pr-4 py-2 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
+              <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></i>
+            </div>
+            <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md">
+              <i class="fas fa-plus mr-1"></i> Add
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left">
+              <thead>
+                <tr class="bg-gray-50 border-b">
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Description</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Category</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Amount</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200">
+                <template x-for="(transaction, index) in transactions.slice(0, 5)" :key="index">
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm" x-text="transaction.date">-</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm" x-text="transaction.description">-</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                      <span class="px-2 py-1 text-xs rounded-full" :class="getCategoryBadgeClass(transaction.category)" x-text="transaction.category">-</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium" :class="transaction.amount < 0 ? 'text-red-600' : 'text-green-600'" x-text="'$' + Math.abs(transaction.amount).toFixed(2)">-</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                      <button class="text-gray-400 hover:text-blue-600"><i class="fas fa-edit"></i></button>
+                      <button class="ml-3 text-gray-400 hover:text-red-600"><i class="fas fa-trash"></i></button>
+                    </td>
+                  </tr>
+                </template>
+                <tr x-show="transactions.length === 0">
+                  <td colspan="5" class="px-6 py-8 text-center text-gray-500">
+                    <div class="flex flex-col items-center">
+                      <i class="fas fa-receipt text-4xl text-gray-300 mb-2"></i>
+                      <p>No transactions found</p>
+                      <p class="text-sm mt-1">Import transactions or add them manually</p>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="flex justify-between items-center p-4 border-t">
+            <div class="text-sm text-gray-500">Showing <span x-text="Math.min(5, transactions.length)"></span> of <span x-text="transactions.length"></span> transactions</div>
+            <div class="flex space-x-2">
+              <button class="px-3 py-1 rounded border border-gray-300 text-gray-600 hover:bg-gray-50">Previous</button>
+              <button class="px-3 py-1 rounded border border-gray-300 text-gray-600 hover:bg-gray-50">Next</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Budgets Page -->
+      <div x-show="currentPage === 'budgets'" class="space-y-6">
+        <div class="flex items-center justify-between">
+          <h1 class="text-2xl font-bold text-gray-800">Budget Management</h1>
+          <div>
+            <button @click="showAddBudgetModal = true" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md">
+              <i class="fas fa-plus mr-1"></i> Create Budget
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-white rounded-lg shadow-sm">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left">
+              <thead>
+                <tr class="bg-gray-50 border-b">
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Category</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Time Period</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Budget Amount</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Spent</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Progress</th>
+                  <th class="px-6 py-3 text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200">
+                <template x-for="(budget, index) in budgets" :key="index">
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                      <span class="px-2 py-1 text-xs rounded-full" :class="getCategoryBadgeClass(budget.category)" x-text="budget.category">-</span>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm" x-text="budget.period">-</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium" x-text="'$' + budget.amount.toFixed(2)">-</td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm" x-text="'$' + budget.spent.toFixed(2)">-</td>
+                    <td class="px-6 py-4 whitespace-nowrap">
+                      <div class="flex items-center">
+                        <div class="w-32 bg-gray-200 budget-progress mr-2">
+                          <div class="budget-progress-bar" :class="getBudgetProgressBarClass(budget.spent, budget.amount)" :style="`width: ${Math.min(100, (budget.spent/budget.amount) * 100)}%`"></div>
+                        </div>
+                        <span class="text-xs" x-text="`${Math.round((budget.spent/budget.amount) * 100)}%`">0%</span>
+                      </div>
+                    </td>
+                    <td class="px-6 py-4 whitespace-nowrap text-sm">
+                      <button class="text-gray-400 hover:text-blue-600"><i class="fas fa-edit"></i></button>
+                      <button class="ml-3 text-gray-400 hover:text-red-600"><i class="fas fa-trash"></i></button>
+                    </td>
+                  </tr>
+                </template>
+                <tr x-show="budgets.length === 0">
+                  <td colspan="6" class="px-6 py-8 text-center text-gray-500">
+                    <div class="flex flex-col items-center">
+                      <i class="fas fa-money-bill-wave text-4xl text-gray-300 mb-2"></i>
+                      <p>No budgets created yet</p>
+                      <p class="text-sm mt-1">Create a budget to start tracking your spending</p>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Import CSV Page -->
+      <div x-show="currentPage === 'import'" class="space-y-6">
+        <div class="flex items-center justify-between">
+          <h1 class="text-2xl font-bold text-gray-800">Import Data</h1>
+          <div>
+            <button class="text-gray-500 hover:text-gray-700 underline text-sm">View supported formats</button>
+          </div>
+        </div>
+
+        <div class="bg-white p-6 rounded-lg shadow-sm">
+          <h2 class="text-lg font-semibold text-gray-700 mb-4">Upload CSV File</h2>
+          
+          <div class="space-y-6">
+            <!-- File Picker -->
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-2">Choose a file</label>
+              <div class="flex items-center">
+                <input type="file" id="csvFileInput" class="sr-only" accept=".csv" @change="handleFileSelect">
+                <label for="csvFileInput" class="cursor-pointer bg-white border border-gray-300 rounded-md py-2 px-4 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                  <i class="fas fa-file-csv mr-2"></i> Select CSV File
+                </label>
+                <span x-text="selectedFileName || 'No file chosen'" class="ml-3 text-sm text-gray-500"></span>
+              </div>
+            </div>
+            
+            <!-- Drag and Drop Area -->
+            <div>
+              <label class="block text-sm font-medium text-gray-700 mb-2">Or drag and drop</label>
+              <div 
+                @dragover.prevent="dragActive = true" 
+                @dragleave.prevent="dragActive = false" 
+                @drop.prevent="handleFileDrop($event); dragActive = false"
+                :class="{'csv-drop-area': true, 'active': dragActive}"
+                class="flex flex-col items-center justify-center p-10 h-40 cursor-pointer"
+              >
+                <i class="fas fa-cloud-upload-alt text-4xl text-gray-400 mb-3"></i>
+                <p class="text-sm text-gray-500">Drag and drop your CSV file here</p>
+                <p class="text-xs text-gray-400 mt-1">Supported file format: .csv</p>
+              </div>
+            </div>
+
+            <!-- Upload Options -->
+            <div>
+              <h3 class="text-sm font-medium text-gray-700 mb-2">Import Options</h3>
+              <div class="space-y-2">
+                <div class="flex items-center">
+                  <input id="append" type="radio" x-model="importMode" value="append" class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300">
+                  <label for="append" class="ml-2 block text-sm text-gray-700">
+                    Append to existing data
+                  </label>
+                </div>
+                <div class="flex items-center">
+                  <input id="replace" type="radio" x-model="importMode" value="replace" class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300">
+                  <label for="replace" class="ml-2 block text-sm text-gray-700">
+                    Replace existing data
+                  </label>
+                </div>
+              </div>
+            </div>
+            
+            <!-- Status and Import Button -->
+            <div class="flex justify-between items-center pt-4 border-t">
+              <div x-show="importStatus" class="text-sm" :class="importStatusClass" x-text="importStatus"></div>
+              <button @click="importCSV" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded-md disabled:opacity-50 disabled:cursor-not-allowed" :disabled="!selectedFile">
+                <i class="fas fa-file-import mr-2"></i> Import Data
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white p-6 rounded-lg shadow-sm">
+          <h2 class="text-lg font-semibold text-gray-700 mb-4">Import History</h2>
+          
+          <div x-show="importHistory.length > 0" class="overflow-x-auto">
+            <table class="w-full text-left">
+              <thead>
+                <tr class="bg-gray-50 border-b">
+                  <th class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
+                  <th class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wider">File Name</th>
+                  <th class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wider">Records</th>
+                  <th class="px-4 py-2 text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-200">
+                <template x-for="(record, index) in importHistory" :key="index">
+                  <tr class="hover:bg-gray-50">
+                    <td class="px-4 py-2 whitespace-nowrap text-sm" x-text="record.date">-</td>
+                    <td class="px-4 py-2 whitespace-nowrap text-sm" x-text="record.fileName">-</td>
+                    <td class="px-4 py-2 whitespace-nowrap text-sm" x-text="record.records">-</td>
+                    <td class="px-4 py-2 whitespace-nowrap text-sm">
+                      <span class="px-2 py-1 text-xs rounded-full" :class="record.status === 'Success' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'" x-text="record.status">-</span>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+          
+          <div x-show="importHistory.length === 0" class="py-8 text-center text-gray-500">
+            <i class="fas fa-history text-4xl text-gray-300 mb-2"></i>
+            <p>No import history available</p>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div x-show="showSettings" class="fixed inset-0 bg-black bg-opacity-50 z-40 flex items-center justify-center" x-transition>
+    <div @click.away="showSettings = false" class="bg-white rounded-lg shadow-lg w-full max-w-md">
+      <div class="flex justify-between items-center p-4 border-b">
+        <h3 class="text-lg font-semibold text-gray-800">Settings</h3>
+        <button @click="showSettings = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      
+      <div class="p-4 space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Currency</label>
+          <select class="w-full rounded-md border border-gray-300 py-2 px-3">
+            <option>USD ($)</option>
+            <option>EUR (€)</option>
+            <option>GBP (£)</option>
+            <option>JPY (¥)</option>
+          </select>
+        </div>
+        
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Date Format</label>
+          <select class="w-full rounded-md border border-gray-300 py-2 px-3">
+            <option>MM/DD/YYYY</option>
+            <option>DD/MM/YYYY</option>
+            <option>YYYY-MM-DD</option>
+          </select>
+        </div>
+        
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1">Theme</label>
+          <select class="w-full rounded-md border border-gray-300 py-2 px-3">
+            <option>Light</option>
+            <option>Dark</option>
+            <option>System Default</option>
+          </select>
+        </div>
+        
+        <div class="pt-4 border-t mt-4">
+          <button @click="resetAllData" class="flex items-center text-red-600 hover:text-red-800">
+            <i class="fas fa-trash-alt mr-2"></i>
+            Reset All Data
+          </button>
+          <p class="mt-1 text-xs text-gray-500">This will delete all your transactions, budgets, and settings.</p>
+        </div>
+      </div>
+      
+      <div class="flex justify-end p-4 border-t">
+        <button @click="showSettings = false" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-md mr-2">
+          Cancel
+        </button>
+        <button class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md">
+          Save Changes
+        </button>
+      </div>
+    </div>
+  </div>
+  
+  <!-- Add Budget Modal -->
+  <div x-show="showAddBudgetModal" class="fixed inset-0 bg-black bg-opacity-50 z-40 flex items-center justify-center" x-transition>
+    <div @click.away="showAddBudgetModal = false" class="bg-white rounded-lg shadow-lg w-full max-w-md">
+      <div class="flex justify-between items-center p-4 border-b">
+        <h3 class="text-lg font-semibold text-gray-800">Create New Budget</h3>
+        <button @click="showAddBudgetModal = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      
+      <div class="p-4">
+        <form class="space-y-4" @submit.prevent="createBudget()">
+          <div>
+            <label for="budget-category" class="block text-sm font-medium text-gray-700 mb-1">Category</label>
+            <select id="budget-category" x-model="budgetForm.category" class="w-full rounded-md border border-gray-300 py-2 px-3" :class="{'border-red-500': budgetFormErrors.category}">
+              <option value="">Select a category</option>
+              <option>Groceries</option>
+              <option>Dining Out</option>
+              <option>Entertainment</option>
+              <option>Transportation</option>
+              <option>Housing</option>
+              <option>Utilities</option>
+              <option>Shopping</option>
+              <option>Travel</option>
+              <option>Healthcare</option>
+              <option>Education</option>
+            </select>
+            <p x-show="budgetFormErrors.category" class="mt-1 text-sm text-red-600" x-text="budgetFormErrors.category"></p>
+          </div>
+          
+          <div>
+            <label for="budget-period" class="block text-sm font-medium text-gray-700 mb-1">Time Period</label>
+            <select id="budget-period" x-model="budgetForm.period" class="w-full rounded-md border border-gray-300 py-2 px-3">
+              <option value="weekly">Weekly</option>
+              <option value="monthly">Monthly</option>
+              <option value="yearly">Yearly</option>
+            </select>
+          </div>
+          
+          <div>
+            <label for="budget-amount" class="block text-sm font-medium text-gray-700 mb-1">Budget Amount</label>
+            <div class="relative">
+              <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                <span class="text-gray-500">$</span>
+              </div>
+              <input type="number" id="budget-amount" x-model="budgetForm.amount" min="0" step="0.01" placeholder="0.00" class="pl-8 w-full rounded-md border border-gray-300 py-2 px-3" :class="{'border-red-500': budgetFormErrors.amount}">
+            </div>
+            <p x-show="budgetFormErrors.amount" class="mt-1 text-sm text-red-600" x-text="budgetFormErrors.amount"></p>
+          </div>
+          
+          <div>
+            <label for="budget-start" class="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
+            <input type="date" id="budget-start" x-model="budgetForm.startDate" class="w-full rounded-md border border-gray-300 py-2 px-3" :class="{'border-red-500': budgetFormErrors.startDate}">
+            <p x-show="budgetFormErrors.startDate" class="mt-1 text-sm text-red-600" x-text="budgetFormErrors.startDate"></p>
+          </div>
+        </form>
+      </div>
+      
+      <div class="flex justify-end p-4 border-t">
+        <button @click="showAddBudgetModal = false" class="bg-gray-200 hover:bg-gray-300 text-gray-800 px-4 py-2 rounded-md mr-2">
+          Cancel
+        </button>
+        <button @click="createBudget()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md">
+          Create Budget
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script id="app-script">
+    function app() {
+      return {
+        currentPage: 'dashboard',
+        currentView: 'monthly',
+        viewTitles: {
+          weekly: 'Weekly',
+          monthly: 'Monthly',
+          yearly: 'Yearly'
+        },
+        dateRangeText: 'April 2025',
+        showSettings: false,
+        showAddBudgetModal: false,
+        budgetAlert: false,
+        budgetAlertCategory: 'Dining Out',
+        expenseChange: 12,
+        totalExpenses: 2458.32,
+        totalBudget: 3000,
+        importStatus: '',
+        importStatusClass: '',
+        selectedFile: null,
+        selectedFileName: '',
+        dragActive: false,
+        isLoading: {
+          expenseChart: true,
+          categoryChart: true,
+          budgetChart: true,
+          comparisonChart: true
+        },
+        budgetFormErrors: {
+          category: '',
+          amount: '',
+          startDate: ''
+        },
+        budgetForm: {
+          category: '',
+          period: 'monthly',
+          amount: '',
+          startDate: ''
+        },
+        csvColumns: {
+          date: 0,
+          description: 1,
+          category: 2,
+          amount: 3
+        },
+        importMode: 'append',
+        transactions: [
+          { date: '2025-04-15', description: 'Grocery Store', category: 'Groceries', amount: -85.24 },
+          { date: '2025-04-14', description: 'Restaurant Dinner', category: 'Dining Out', amount: -64.50 },
+          { date: '2025-04-12', description: 'Gas Station', category: 'Transportation', amount: -45.00 },
+          { date: '2025-04-10', description: 'Online Shopping', category: 'Shopping', amount: -129.99 },
+          { date: '2025-04-08', description: 'Monthly Salary', category: 'Income', amount: 3200.00 }
+        ],
+        
+        budgets: [
+          { category: 'Groceries', period: 'Monthly', amount: 400.00, spent: 325.47 },
+          { category: 'Dining Out', period: 'Monthly', amount: 300.00, spent: 412.80 },
+          { category: 'Transportation', period: 'Monthly', amount: 200.00, spent: 156.25 },
+          { category: 'Entertainment', period: 'Monthly', amount: 150.00, spent: 87.50 },
+          { category: 'Shopping', period: 'Monthly', amount: 250.00, spent: 312.45 }
+        ],
+        
+        importHistory: [
+          { date: '2025-04-10', fileName: 'bank_statement_march.csv', records: 42, status: 'Success' },
+          { date: '2025-03-15', fileName: 'credit_card_feb.csv', records: 28, status: 'Success' }
+        ],
+        
+        get budgetStatus() {
+          const percentage = (this.totalExpenses / this.totalBudget) * 100;
+          if (percentage < 80) {
+            return { text: 'On Track', color: 'text-green-600' };
+          } else if (percentage < 100) {
+            return { text: 'Caution', color: 'text-yellow-600' };
+          } else {
+            return { text: 'Over Budget', color: 'text-red-600' };
+          }
+        },
+        
+        get overBudgetCategories() {
+          return this.budgets.filter(budget => budget.spent > budget.amount);
+        },
+        
+        formatNumber(num) {
+          return num.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+        },
+        
+        getCategoryBadgeClass(category) {
+          const classes = {
+            'Groceries': 'bg-green-100 text-green-800',
+            'Dining Out': 'bg-red-100 text-red-800',
+            'Transportation': 'bg-blue-100 text-blue-800',
+            'Entertainment': 'bg-purple-100 text-purple-800',
+            'Shopping': 'bg-pink-100 text-pink-800',
+            'Income': 'bg-emerald-100 text-emerald-800',
+            'Healthcare': 'bg-cyan-100 text-cyan-800',
+            'Utilities': 'bg-amber-100 text-amber-800',
+            'Travel': 'bg-indigo-100 text-indigo-800',
+            'Education': 'bg-lime-100 text-lime-800'
+          };
+          
+          return classes[category] || 'bg-gray-100 text-gray-800';
+        },
+        
+        getBudgetProgressBarClass(spent, budget) {
+          const percentage = (spent / budget) * 100;
+          if (percentage < 80) {
+            return 'bg-green-500';
+          } else if (percentage < 100) {
+            return 'bg-yellow-500';
+          } else {
+            return 'bg-red-500';
+          }
+        },
+        
+        changeView(view) {
+          this.currentView = view;
+          this.loadDataFromStorage();
+          this.initCharts();
+        },
+        
+        validateBudgetForm() {
+          let isValid = true;
+          this.budgetFormErrors = {
+            category: '',
+            amount: '',
+            startDate: ''
+          };
+          
+          if (!this.budgetForm.category) {
+            this.budgetFormErrors.category = 'Category is required';
+            isValid = false;
+          }
+          
+          if (!this.budgetForm.amount || parseFloat(this.budgetForm.amount) <= 0) {
+            this.budgetFormErrors.amount = 'Enter a valid positive amount';
+            isValid = false;
+          }
+          
+          if (!this.budgetForm.startDate) {
+            this.budgetFormErrors.startDate = 'Start date is required';
+            isValid = false;
+          }
+          
+          return isValid;
+        },
+        
+        createBudget() {
+          if (!this.validateBudgetForm()) return;
+          
+          const newBudget = {
+            category: this.budgetForm.category,
+            period: this.budgetForm.period,
+            amount: parseFloat(this.budgetForm.amount),
+            spent: 0,
+            startDate: this.budgetForm.startDate
+          };
+          
+          this.budgets.push(newBudget);
+          this.saveDataToStorage();
+          this.showAddBudgetModal = false;
+          
+          // Reset form
+          this.budgetForm = {
+            category: '',
+            period: 'monthly',
+            amount: '',
+            startDate: ''
+          };
+        },
+        
+        checkBudgetAlerts() {
+          this.budgetAlert = false;
+          
+          for (const budget of this.budgets) {
+            const percentage = (budget.spent / budget.amount) * 100;
+            
+            // Alert when over 100% or approaching 90%
+            if (percentage >= 100 || percentage >= 90) {
+              this.budgetAlert = true;
+              this.budgetAlertCategory = budget.category;
+              break;
+            }
+          }
+        },
+        
+        handleFileSelect(event) {
+          const file = event.target.files[0];
+          if (file) {
+            this.selectedFile = file;
+            this.selectedFileName = file.name;
+          }
+        },
+        
+        handleFileDrop(event) {
+          const file = event.dataTransfer.files[0];
+          if (file && file.name.endsWith('.csv')) {
+            this.selectedFile = file;
+            this.selectedFileName = file.name;
+          }
+        },
+        
+        importCSV() {
+          if (!this.selectedFile) return;
+          
+          this.importStatus = "Importing data...";
+          this.importStatusClass = "text-blue-600";
+          
+          Papa.parse(this.selectedFile, {
+            header: true,
+            skipEmptyLines: true,
+            complete: (results) => {
+              if (results.errors.length > 0) {
+                this.importStatus = "Error importing CSV: " + results.errors[0].message;
+                this.importStatusClass = "text-red-600";
+                return;
+              }
+              
+              try {
+                // Auto-detect column mapping
+                const headers = results.meta.fields;
+                const columnMap = {
+                  date: headers.findIndex(h => 
+                    /date|time|day/i.test(h)) ?? this.csvColumns.date,
+                  description: headers.findIndex(h => 
+                    /desc|narr|name|memo|note/i.test(h)) ?? this.csvColumns.description,
+                  category: headers.findIndex(h => 
+                    /cat|type|group/i.test(h)) ?? this.csvColumns.category,
+                  amount: headers.findIndex(h => 
+                    /amount|sum|value|price/i.test(h)) ?? this.csvColumns.amount
+                };
+                
+                // Process the data
+                const newTransactions = results.data.map(row => {
+                  return {
+                    date: row[headers[columnMap.date]],
+                    description: row[headers[columnMap.description]],
+                    category: row[headers[columnMap.category]],
+                    amount: parseFloat(row[headers[columnMap.amount]])
+                  };
+                }).filter(t => !isNaN(t.amount));
+                
+                // Apply the import mode
+                if (this.importMode === 'replace') {
+                  this.transactions = [...newTransactions];
+                } else { // append
+                  this.transactions = [...this.transactions, ...newTransactions];
+                }
+                
+                // Update budgets based on new transactions
+                this.updateBudgetSpending();
+                
+                // Save to storage
+                this.saveDataToStorage();
+                
+                // Update import history
+                this.importHistory.unshift({
+                  date: new Date().toISOString().split('T')[0],
+                  fileName: this.selectedFileName,
+                  records: newTransactions.length,
+                  status: 'Success'
+                });
+                
+                this.importStatus = `Successfully imported ${newTransactions.length} transactions`;
+                this.importStatusClass = "text-green-600";
+                
+                // Reset file selection
+                this.selectedFile = null;
+                this.selectedFileName = '';
+                document.getElementById('csvFileInput').value = '';
+                
+                // Refresh charts
+                this.initCharts();
+                
+                // Check for budget alerts
+                this.checkBudgetAlerts();
+              } catch (error) {
+                this.importStatus = "Error processing CSV: " + error.message;
+                this.importStatusClass = "text-red-600";
+              }
+            }
+          });
+        },
+        
+        updateBudgetSpending() {
+          // Reset spending
+          this.budgets.forEach(budget => budget.spent = 0);
+          
+          // Calculate spending for each budget category
+          this.transactions.forEach(transaction => {
+            if (transaction.amount < 0) { // Only count expenses
+              const relevantBudgets = this.budgets.filter(b => 
+                b.category === transaction.category && 
+                this.isTransactionInPeriod(transaction, b.period)
+              );
+              
+              relevantBudgets.forEach(budget => {
+                budget.spent += Math.abs(transaction.amount);
+              });
+            }
+          });
+          
+          // Update total expenses
+          this.calculateTotals();
+        },
+        
+        isTransactionInPeriod(transaction, period) {
+          const txDate = new Date(transaction.date);
+          const today = new Date();
+          
+          if (period === 'weekly') {
+            const weekStart = new Date(today);
+            weekStart.setDate(today.getDate() - today.getDay());
+            return txDate >= weekStart;
+          } else if (period === 'monthly') {
+            return txDate.getMonth() === today.getMonth() && 
+                   txDate.getFullYear() === today.getFullYear();
+          } else if (period === 'yearly') {
+            return txDate.getFullYear() === today.getFullYear();
+          }
+          
+          return true;
+        },
+        
+        calculateTotals() {
+          // Calculate total expenses for current period
+          const periodTransactions = this.transactions.filter(tx => 
+            tx.amount < 0 && 
+            this.isTransactionInPeriod(tx, this.currentView)
+          );
+          
+          this.totalExpenses = periodTransactions.reduce((sum, tx) => 
+            sum + Math.abs(tx.amount), 0);
+            
+          // Calculate total budget
+          this.totalBudget = this.budgets
+            .filter(b => b.period.toLowerCase() === this.currentView)
+            .reduce((sum, budget) => sum + budget.amount, 0);
+        },
+        
+        saveDataToStorage() {
+          localStorage.setItem('financeTrackerTransactions', JSON.stringify(this.transactions));
+          localStorage.setItem('financeTrackerBudgets', JSON.stringify(this.budgets));
+          localStorage.setItem('financeTrackerImportHistory', JSON.stringify(this.importHistory));
+        },
+        
+        loadDataFromStorage() {
+          const storedTransactions = localStorage.getItem('financeTrackerTransactions');
+          const storedBudgets = localStorage.getItem('financeTrackerBudgets');
+          const storedImportHistory = localStorage.getItem('financeTrackerImportHistory');
+          
+          if (storedTransactions) {
+            this.transactions = JSON.parse(storedTransactions);
+          }
+          
+          if (storedBudgets) {
+            this.budgets = JSON.parse(storedBudgets);
+          }
+          
+          if (storedImportHistory) {
+            this.importHistory = JSON.parse(storedImportHistory);
+          }
+          
+          this.updateBudgetSpending();
+          this.checkBudgetAlerts();
+        },
+        
+        initCharts() {
+          this.isLoading = {
+            expenseChart: true,
+            categoryChart: true,
+            budgetChart: true,
+            comparisonChart: true
+          };
+          
+          // Wait for DOM to be ready
+          this.$nextTick(() => {
+            // Expense Trends Chart
+            const expenseTrendCtx = document.getElementById('expenseTrendChart').getContext('2d');
+            if (expenseTrendCtx) {
+              new Chart(expenseTrendCtx, {
+                type: 'line',
+                data: {
+                  labels: ['Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr'],
+                  datasets: [{
+                    label: 'Expenses',
+                    data: [1950, 2400, 1800, 2100, 2200, 2458.32],
+                    borderColor: '#3b82f6',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    tension: 0.3,
+                    fill: true
+                  }]
+                },
+                options: {
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  plugins: {
+                    legend: {
+                      display: false
+                    }
+                  },
+                  scales: {
+                    y: {
+                      beginAtZero: true,
+                      ticks: {
+                        callback: function(value) {
+                          return '$' + value;
+                        }
+                      }
+                    }
+                  }
+                }
+              });
+              this.isLoading.expenseChart = false;
+            }
+            
+            // Category Pie Chart
+            const categoryPieCtx = document.getElementById('categoryPieChart').getContext('2d');
+            if (categoryPieCtx) {
+              new Chart(categoryPieCtx, {
+                type: 'pie',
+                data: {
+                  labels: ['Housing', 'Food', 'Transportation', 'Entertainment', 'Utilities', 'Other'],
+                  datasets: [{
+                    data: [1000, 500, 300, 200, 350, 108.32],
+                    backgroundColor: [
+                      '#3b82f6', // blue
+                      '#10b981', // green
+                      '#f59e0b', // yellow
+                      '#8b5cf6', // purple
+                      '#ef4444', // red
+                      '#6b7280', // gray
+                    ]
+                  }]
+                },
+                options: {
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  plugins: {
+                    legend: {
+                      position: 'right'
+                    }
+                  }
+                }
+              });
+              this.isLoading.categoryChart = false;
+            }
+            
+            // Budget Comparison Chart
+            const budgetComparisonCtx = document.getElementById('budgetComparisonChart').getContext('2d');
+            if (budgetComparisonCtx) {
+              new Chart(budgetComparisonCtx, {
+                type: 'doughnut',
+                data: {
+                  labels: ['Spent', 'Remaining'],
+                  datasets: [{
+                    data: [this.totalExpenses, Math.max(0, this.totalBudget - this.totalExpenses)],
+                    backgroundColor: [
+                      '#3b82f6', // blue
+                      '#e5e7eb', // light gray
+                    ],
+                    borderWidth: 0
+                  }]
+                },
+                options: {
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  cutout: '75%',
+                  plugins: {
+                    legend: {
+                      position: 'bottom'
+                    }
+                  }
+                }
+              });
+              this.isLoading.budgetChart = false;
+            }
+            
+            // Category Comparison Chart
+            const categoryComparisonCtx = document.getElementById('categoryComparisonChart').getContext('2d');
+            if (categoryComparisonCtx) {
+              new Chart(categoryComparisonCtx, {
+                type: 'bar',
+                data: {
+                  labels: ['Groceries', 'Dining Out', 'Transportation', 'Entertainment', 'Shopping'],
+                  datasets: [
+                    {
+                      label: 'Budget',
+                      data: [400, 300, 200, 150, 250],
+                      backgroundColor: 'rgba(203, 213, 225, 0.7)',
+                      borderWidth: 0
+                    },
+                    {
+                      label: 'Actual',
+                      data: [325.47, 412.80, 156.25, 87.50, 312.45],
+                      backgroundColor: 'rgba(59, 130, 246, 0.7)',
+                      borderWidth: 0
+                    }
+                  ]
+                },
+                options: {
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  scales: {
+                    y: {
+                      beginAtZero: true,
+                      ticks: {
+                        callback: function(value) {
+                          return '$' + value;
+                        }
+                      }
+                    },
+                    x: {
+                      grid: {
+                        display: false
+                      }
+                    }
+                  },
+                  plugins: {
+                    legend: {
+                      position: 'top'
+                    }
+                  },
+                  barPercentage: 0.6
+                }
+              });
+              this.isLoading.comparisonChart = false;
+            }
+          });
+        },
+        
+        init() {
+          this.loadDataFromStorage();
+          
+          this.$nextTick(() => {
+            this.initCharts();
+            this.checkBudgetAlerts();
+          });
+        }
+      };
+    }
+  </script>
+</body>
+</html>
